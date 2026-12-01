@@ -1,8 +1,10 @@
 import { Agent } from '@atproto/api';
-import { goto } from '$app/navigation';
+import { replaceState } from '$app/navigation';
+import { page } from '$app/state';
 import type { OAuthSession } from '@atproto/oauth-client-browser';
 import { getOAuthClient } from './oauth';
 import { takeDidHint } from './didHint';
+import { CALLBACK_PATH, readLoginState } from './loginState';
 
 type Profile = { handle: string; displayName?: string; avatar?: string };
 
@@ -12,7 +14,7 @@ class SessionState {
 	profile = $state<Profile | null>(null);
 	error = $state<string | null>(null);
 	/** ログイン完了後に戻る先（ログイン開始時のパス） */
-	returnTo: string | null = null;
+	returnTo: URL | null = null;
 
 	get did() {
 		return this.oauth?.did ?? null;
@@ -23,17 +25,33 @@ class SessionState {
 
 	async init() {
 		if (this.ready) return;
-		// 他人の DID が残った URL を共有させないよう、ログイン状態に関わらず先に消す。
-		const hint = takeDidHint(new URL(location.href));
-		if (hint) void goto(hint.rest, { replaceState: true, noScroll: true, keepFocus: true });
 		try {
+			const url = new URL(location.href);
+			const hint = takeDidHint(url);
+			if (hint) replaceState(hint.rest, page.state);
+
 			const client = await getOAuthClient();
 			const result = await client.init();
-			if (result?.session) this.oauth = result.session;
-			if (result && 'state' in result && typeof result.state === 'string') this.returnTo = result.state;
-			if (!this.oauth && hint?.did) {
-				// 認可画面へ移る。戻る操作などで中断されたら通常の未ログイン表示にする。
-				await client.signIn(hint.did, { state: hint.rest }).catch(() => undefined);
+			if (result) {
+				try {
+					const { expectedDid, returnTo } = readLoginState(result.state, url.origin);
+					if (expectedDid && expectedDid !== result.session.did) {
+						throw new Error('OAuth account does not match the login hint');
+					}
+					this.returnTo = returnTo;
+					this.oauth = result.session;
+				} catch (error) {
+					await result.session.signOut().catch(() => undefined);
+					throw error;
+				}
+			} else if (
+				hint?.did && url.pathname !== CALLBACK_PATH && url.pathname !== `${CALLBACK_PATH}/` &&
+				location.href === hint.rest.href
+			) {
+				await client.signIn(hint.did, {
+					prompt: 'consent',
+					state: JSON.stringify({ did: hint.did, returnTo: hint.rest.href })
+				}).catch(() => undefined);
 			}
 		} catch (e) {
 			this.error = e instanceof Error ? e.message : String(e);
