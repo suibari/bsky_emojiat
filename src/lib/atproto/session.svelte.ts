@@ -1,6 +1,8 @@
 import { Agent } from '@atproto/api';
+import { goto } from '$app/navigation';
 import type { OAuthSession } from '@atproto/oauth-client-browser';
 import { getOAuthClient } from './oauth';
+import { takeDidHint } from './didHint';
 
 type Profile = { handle: string; displayName?: string; avatar?: string };
 
@@ -21,11 +23,18 @@ class SessionState {
 
 	async init() {
 		if (this.ready) return;
+		// 他人の DID が残った URL を共有させないよう、ログイン状態に関わらず先に消す。
+		const hint = takeDidHint(new URL(location.href));
+		if (hint) void goto(hint.rest, { replaceState: true, noScroll: true, keepFocus: true });
 		try {
 			const client = await getOAuthClient();
 			const result = await client.init();
 			if (result?.session) this.oauth = result.session;
 			if (result && 'state' in result && typeof result.state === 'string') this.returnTo = result.state;
+			if (!this.oauth && hint?.did) {
+				// 認可画面へ移る。戻る操作などで中断されたら通常の未ログイン表示にする。
+				await client.signIn(hint.did, { state: hint.rest }).catch(() => undefined);
+			}
 		} catch (e) {
 			this.error = e instanceof Error ? e.message : String(e);
 		} finally {
