@@ -25,16 +25,23 @@ describe('takeDidHint', () => {
 
 	it('did を取り出し、残りのパス・クエリ・ハッシュを保つ', () => {
 		const url = new URL(`https://emojiat.suibari.com/library?x=1&did=${encodeURIComponent(DID)}#top`);
-		expect(takeDidHint(url)).toEqual({ did: DID, rest: '/library?x=1#top' });
+		expect(takeDidHint(url)).toEqual({ did: DID, rest: new URL('/library?x=1#top', url) });
 	});
 
 	it('did だけのクエリなら ? ごと消す', () => {
 		const url = new URL(`https://emojiat.suibari.com/?did=${encodeURIComponent(DID)}`);
-		expect(takeDidHint(url)).toEqual({ did: DID, rest: '/' });
+		expect(takeDidHint(url)).toEqual({ did: DID, rest: new URL('/', url) });
 	});
 
 	it('形が不正なヒントも URL からは取り除く', () => {
 		const url = new URL('https://emojiat.suibari.com/?did=alice.bsky.social');
-		expect(takeDidHint(url)).toEqual({ did: null, rest: '/' });
+		expect(takeDidHint(url)).toEqual({ did: null, rest: new URL('/', url) });
+	});
+
+	it('did をすべて除去し、同一オリジンの URL を返す', () => {
+		const url = new URL(`https://emojiat.example//library?did=${DID}&x=1&did=invalid#top`);
+		const hint = takeDidHint(url);
+		expect(hint?.rest.href).toBe('https://emojiat.example//library?x=1#top');
+		expect(url.searchParams.getAll('did')).toHaveLength(2);
 	});
 });
